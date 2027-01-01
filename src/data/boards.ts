@@ -208,10 +208,7 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
       [16,5.5,1,1,0,0,0,"R","extra",4],
       [17,5.5,1,1,0,0,0,"R","extra",5]
     ],
-    addons: [
-      ["circle",6.2,2.8,2,2,0,0,0,"Left Touchpad"],
-      ["circle",9.7,2.8,2,2,0,0,0,"Right Touchpad"]
-    ],
+    addons: [],
   },
   {
     id: "go60",
