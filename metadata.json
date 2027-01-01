@@ -1,0 +1,6 @@
+{
+  "name": "Keystroke — Typing Test",
+  "description": "A fast, distraction-free typing speed test with timed, words, quote, custom, and zen modes, ghost pacer, live analytics, weak-key drills, and keyboard heatmaps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
