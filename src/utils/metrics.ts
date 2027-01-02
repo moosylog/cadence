@@ -241,11 +241,13 @@ export function downloadFile(filename: string, content: string, mime: string): v
 }
 
 export function historyToCsv(entries: HistoryEntry[]): string {
-  const header = 'date,mode,wpm,raw_wpm,accuracy,consistency';
+  const header = 'date,board,layout,mode,wpm,raw_wpm,accuracy,consistency';
   const rows = entries.map((r) => {
     const dt = new Date(r.date).toISOString();
+    const board = `"${(r.boardId || '').replace(/"/g, '""')}"`;
+    const layout = `"${(r.layoutId || '').replace(/"/g, '""')}"`;
     const label = `"${(r.label || '').replace(/"/g, '""')}"`;
-    return `${dt},${label},${r.wpm},${r.raw},${r.acc},${r.consistency}`;
+    return `${dt},${board},${layout},${label},${r.wpm},${r.raw},${r.acc},${r.consistency}`;
   });
   return [header, ...rows].join('\n');
 }

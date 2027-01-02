@@ -168,6 +168,9 @@ export function ResultModal({
               </span>
               <span className="text-[11px] text-[var(--tt-sub)] font-typing tabular-nums">
                 {result.time}s elapsed
+                {result.boardLabel || result.layoutLabel
+                  ? ` · ${[result.boardLabel, result.layoutLabel].filter(Boolean).join(' · ')}`
+                  : ''}
               </span>
             </div>
           </div>

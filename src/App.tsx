@@ -26,7 +26,7 @@ import {
   SOUND_PACKS,
   WORD_TARGETS,
 } from './data/wordLists';
-import { BOARD_LIST, type BoardId, COMPILED_BOARDS } from './data/boards';
+import { BOARD_LIST, type BoardId, compileBoard, COMPILED_BOARDS, type CompiledBoard } from './data/boards';
 import {
   buildBoardKeyMap,
   type ColorHintMode,
@@ -36,17 +36,20 @@ import {
   LAYOUT_OPTIONS,
   type LayoutId,
   lookupKeyForChar,
+  PARSED_LAYOUTS,
   SPLIT_LESSONS,
   swapLayoutSlots,
 } from './data/layouts';
 import {
-  clearAllStats,
   clearLocalCache,
+  clearStatsForScope,
   DEFAULT_CONFIG,
+  filterHistoryByScope,
   getPb,
   getPbKey,
   loadBigramStats,
   loadConfig,
+  loadCustomBoards,
   loadCustomText,
   loadHistory,
   loadKeyStats,
@@ -54,8 +57,10 @@ import {
   loadLessonStars,
   loadTheme,
   loadTodayWarmup,
+  migrateLegacyStats,
   saveBigramStats,
   saveConfig,
+  saveCustomBoards,
   saveCustomText,
   saveHistory,
   saveKeyStats,
@@ -66,7 +71,16 @@ import {
   setPb,
   type LayoutOverridesMap,
   type LessonStarsMap,
+  type StatsScope,
 } from './utils/storage';
+import {
+  clearCadenceDeepLink,
+  convertAtlasBoard,
+  type CustomBoardDef,
+  fetchAtlasFromUrl,
+  getDefaultVariantIndex,
+  parseCadenceDeepLink,
+} from './utils/atlas';
 import {
   type BigramStatsMap,
   classifyBigramTransition,
@@ -95,6 +109,7 @@ import { ResultModal } from './components/ResultModal';
 import { StatsModal } from './components/StatsModal';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { CustomTextModal } from './components/CustomTextModal';
+import { AddBoardModal } from './components/AddBoardModal';
 
 interface EngineRefState {
   config: TypingConfig;
@@ -130,11 +145,28 @@ interface EngineRefState {
 }
 
 export default function App() {
-  const [config, setConfig] = useState<TypingConfig>(() => loadConfig());
+  const [config, setConfig] = useState<TypingConfig>(() => {
+    const cfg = loadConfig();
+    migrateLegacyStats(cfg.boardId, cfg.layoutId);
+    return cfg;
+  });
   const [theme, setTheme] = useState<ThemeMode>(() => loadTheme());
   const [customText, setCustomText] = useState<string>(() => loadCustomText());
   const [historyData, setHistoryData] = useState<HistoryEntry[]>(() => loadHistory());
-  const [lifetimeKeyStats, setLifetimeKeyStats] = useState<KeyStatsMap>(() => loadKeyStats());
+  const [statsRevision, setStatsRevision] = useState(0);
+  const [customBoardDefs, setCustomBoardDefs] = useState<CustomBoardDef[]>(() => loadCustomBoards());
+  const customBoards = useMemo<CompiledBoard[]>(
+    () => customBoardDefs.map((def) => compileBoard(def)),
+    [customBoardDefs],
+  );
+  const allBoardsMap = useMemo<Record<string, CompiledBoard>>(() => {
+    const map: Record<string, CompiledBoard> = { ...COMPILED_BOARDS };
+    for (const b of customBoards) map[b.id] = b;
+    return map;
+  }, [customBoards]);
+  const allBoardsMapRef = useRef(allBoardsMap);
+  allBoardsMapRef.current = allBoardsMap;
+
   const [lessonStars, setLessonStars] = useState<LessonStarsMap>(() => loadLessonStars());
   const [layoutOverrides, setLayoutOverrides] = useState<LayoutOverridesMap>(() => loadLayoutOverrides());
   const layoutOverridesRef = useRef(layoutOverrides);
@@ -170,6 +202,14 @@ export default function App() {
   const [showMore, setShowMore] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [showAddBoard, setShowAddBoard] = useState(false);
+  const [deepLinkPrefill, setDeepLinkPrefill] = useState<{
+    url: string;
+    corsFallback: { openUrl: string; boardId: string | null } | null;
+    error: string | null;
+  } | null>(null);
+  const deepLinkHandledRef = useRef(false);
+  const deepLinkFetchRef = useRef<Promise<Awaited<ReturnType<typeof fetchAtlasFromUrl>>> | null>(null);
   const [warmupStage, setWarmupStage] = useState<number>(0); // 0=off, 1=focus, 2=flow, 3=benchmark
   const [warmupDoneToday, setWarmupDoneToday] = useState<boolean>(() => Boolean(loadTodayWarmup()?.completed));
   const warmupStageRef = useRef<number>(0);
@@ -186,8 +226,8 @@ export default function App() {
   const modalOpenRef = useRef(false);
 
   const activeBoard = useMemo(
-    () => COMPILED_BOARDS[config.boardId] || COMPILED_BOARDS.glove80,
-    [config.boardId],
+    () => allBoardsMap[config.boardId] || COMPILED_BOARDS.glove80,
+    [allBoardsMap, config.boardId],
   );
   const activeOverrides = layoutOverrides[config.layoutId];
   const hasCustomKeys = Boolean(activeOverrides && Object.keys(activeOverrides).length > 0);
@@ -243,8 +283,8 @@ export default function App() {
   }, [config]);
 
   useEffect(() => {
-    modalOpenRef.current = showStats || showPalette || showCustomModal;
-  }, [showStats, showPalette, showCustomModal]);
+    modalOpenRef.current = showStats || showPalette || showCustomModal || showAddBoard;
+  }, [showStats, showPalette, showCustomModal, showAddBoard]);
 
   // Apply theme & accent variables on document root
   useEffect(() => {
@@ -279,8 +319,12 @@ export default function App() {
 
   const pbForCurrent = useMemo(() => {
     if (config.mode === 'zen' || practice) return 0;
-    return getPb(getPbKey(config.mode, config.duration, config.wordTarget));
-  }, [config.mode, config.duration, config.wordTarget, practice, historyData]);
+    return getPb(
+      getPbKey(config.mode, config.duration, config.wordTarget),
+      config.boardId,
+      config.layoutId,
+    );
+  }, [config.mode, config.duration, config.wordTarget, config.boardId, config.layoutId, practice, historyData, statsRevision]);
 
   const effectivePacerWpm = useMemo(() => {
     if (config.pacerMode === 'off') return 0;
@@ -476,10 +520,10 @@ export default function App() {
 
     const pbKey = getPbKey(en.config.mode, en.config.duration, en.config.wordTarget);
     const canSavePb = !en.practice && en.config.mode !== 'zen' && en.config.mode !== 'learn';
-    const prevBest = canSavePb ? getPb(pbKey) : 0;
+    const prevBest = canSavePb ? getPb(pbKey, en.config.boardId, en.config.layoutId) : 0;
     const isPb = canSavePb && wpm > prevBest && prevBest > 0;
     if (canSavePb && wpm > prevBest) {
-      setPb(pbKey, wpm);
+      setPb(pbKey, wpm, en.config.boardId, en.config.layoutId);
     }
 
     let lessonStarsEarned: number | undefined;
@@ -494,7 +538,13 @@ export default function App() {
 
     const curWarmup = warmupStageRef.current;
     const prevHistory = loadHistory();
-    const baselineWpm = calcWeeklyBaselineWpm(prevHistory);
+    const scopedPrevHistory = filterHistoryByScope(
+      prevHistory,
+      'setup',
+      en.config.boardId,
+      en.config.layoutId,
+    );
+    const baselineWpm = calcWeeklyBaselineWpm(scopedPrevHistory);
     let completedWarmupNow = false;
     if (curWarmup === 3) {
       saveTodayWarmup(wpm, acc);
@@ -548,7 +598,8 @@ export default function App() {
       lessonId: en.config.mode === 'learn' ? en.config.lessonId : undefined,
       lessonStars: lessonStarsEarned,
       lessonTitle,
-      boardLabel: COMPILED_BOARDS[en.config.boardId]?.label,
+      boardLabel: allBoardsMapRef.current[en.config.boardId]?.shortLabel,
+      layoutLabel: PARSED_LAYOUTS[en.config.layoutId]?.label,
       ...warmupMeta,
     };
 
@@ -561,13 +612,15 @@ export default function App() {
         date: Date.now(),
         label,
         mode: en.config.mode,
+        boardId: en.config.boardId,
+        layoutId: en.config.layoutId,
       },
       ...loadHistory(),
-    ].slice(0, 100);
+    ].slice(0, 500);
     saveHistory(nextHistory);
     setHistoryData(nextHistory);
 
-    const mergedKs = loadKeyStats();
+    const mergedKs = { ...loadKeyStats(en.config.boardId, en.config.layoutId) };
     for (const k of Object.keys(en.keyStats)) {
       const cur = mergedKs[k] || { count: 0, errors: 0 };
       mergedKs[k] = {
@@ -575,10 +628,9 @@ export default function App() {
         errors: cur.errors + en.keyStats[k].errors,
       };
     }
-    saveKeyStats(mergedKs);
-    setLifetimeKeyStats(mergedKs);
+    saveKeyStats(mergedKs, en.config.boardId, en.config.layoutId);
 
-    const mergedBg = loadBigramStats();
+    const mergedBg = { ...loadBigramStats(en.config.boardId, en.config.layoutId) };
     for (const pair of Object.keys(en.bigramStats)) {
       const inc = en.bigramStats[pair];
       const cur = mergedBg[pair] || { count: 0, errors: 0, totalMs: 0, kind: inc.kind };
@@ -589,7 +641,8 @@ export default function App() {
         kind: inc.kind,
       };
     }
-    saveBigramStats(mergedBg);
+    saveBigramStats(mergedBg, en.config.boardId, en.config.layoutId);
+    setStatsRevision((r) => r + 1);
 
     setSrMsg(`Test complete. ${wpm} words per minute, ${acc}% accuracy.`);
     setResult(nextResult);
@@ -621,7 +674,11 @@ export default function App() {
       en.config.pacerMode === 'custom'
         ? en.config.pacerWpm
         : en.config.pacerMode === 'pb' && !en.practice && en.config.mode !== 'zen'
-          ? getPb(getPbKey(en.config.mode, en.config.duration, en.config.wordTarget))
+          ? getPb(
+              getPbKey(en.config.mode, en.config.duration, en.config.wordTarget),
+              en.config.boardId,
+              en.config.layoutId,
+            )
           : 0;
     if (paceTarget > 0) {
       setPacerCharIndex((paceTarget * 5 * elapsed) / 60);
@@ -897,9 +954,13 @@ export default function App() {
   }, []);
 
   const startWeakPractice = useCallback(() => {
-    const weak = getTopWeakKeys(loadKeyStats(), 5).map((x) => x.key);
+    const en = engineRef.current;
+    const weak = getTopWeakKeys(
+      loadKeyStats(en.config.boardId, en.config.layoutId),
+      5,
+    ).map((x) => x.key);
     if (weak.length === 0) {
-      showToast('Type a bit more first to find your weak keys', 2000);
+      showToast('Type a bit more on this setup first to find weak keys', 2200);
       return;
     }
     const source = config.wordList === 'code' ? CODE_WORDS : ENGLISH_WORDS;
@@ -919,7 +980,11 @@ export default function App() {
   }, [config.mode, config.wordList, config.wordTarget, resetRunState, showToast]);
 
   const startBigramDrill = useCallback(() => {
-    const stored = getSlowestBigrams(loadBigramStats(), 6).map((x) => x.pair);
+    const en = engineRef.current;
+    const stored = getSlowestBigrams(
+      loadBigramStats(en.config.boardId, en.config.layoutId),
+      6,
+    ).map((x) => x.pair);
     const pairs =
       stored.length >= 2
         ? stored
@@ -959,8 +1024,15 @@ export default function App() {
       warmupStageRef.current = stage;
 
       if (stage === 1) {
-        const weak = getTopWeakKeys(loadKeyStats(), 5).map((x) => x.key);
-        const slow = getSlowestBigrams(loadBigramStats(), 5).map((x) => x.pair);
+        const curCfg = engineRef.current.config;
+        const weak = getTopWeakKeys(
+          loadKeyStats(curCfg.boardId, curCfg.layoutId),
+          5,
+        ).map((x) => x.key);
+        const slow = getSlowestBigrams(
+          loadBigramStats(curCfg.boardId, curCfg.layoutId),
+          5,
+        ).map((x) => x.pair);
         const pairs = slow.length >= 2 ? slow : getLayoutSfbs(keyMapRef.current).slice(0, 6);
         const drillWords = selectAdaptiveDrillWords(ENGLISH_WORDS, weak, pairs, 20);
         const stageCfg: TypingConfig = { ...engineRef.current.config, mode: 'words', wordTarget: 20, wordList: 'english' };
@@ -1021,7 +1093,7 @@ export default function App() {
       }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        if (!showStats && !showCustomModal) {
+        if (!showStats && !showCustomModal && !showAddBoard) {
           e.preventDefault();
           setShowPalette((prev) => !prev);
           setShowMore(false);
@@ -1107,6 +1179,7 @@ export default function App() {
     result,
     setTypingMode,
     showCustomModal,
+    showAddBoard,
     showMore,
     showStats,
   ]);
@@ -1159,18 +1232,29 @@ export default function App() {
     if (nextPack !== 'off') playKeySound(nextPack, false, false);
   };
 
-  const handleClearStats = () => {
-    clearAllStats();
-    setHistoryData([]);
-    setLifetimeKeyStats({});
-    showToast('All stats cleared', 1600);
-  };
+  const handleClearStats = useCallback(
+    (scope: StatsScope) => {
+      const en = engineRef.current;
+      const remaining = clearStatsForScope(scope, en.config.boardId, en.config.layoutId);
+      setHistoryData(remaining);
+      setStatsRevision((r) => r + 1);
+      const msg =
+        scope === 'all'
+          ? 'All stats cleared'
+          : scope === 'layout'
+            ? `Cleared ${PARSED_LAYOUTS[en.config.layoutId]?.label || en.config.layoutId} stats`
+            : `Cleared ${allBoardsMapRef.current[en.config.boardId]?.shortLabel || en.config.boardId} · ${PARSED_LAYOUTS[en.config.layoutId]?.label || en.config.layoutId} stats`;
+      showToast(msg, 1800);
+    },
+    [showToast],
+  );
 
   const handleClearLocalCache = useCallback(() => {
     clearLocalCache();
     setHistoryData([]);
-    setLifetimeKeyStats({});
+    setStatsRevision((r) => r + 1);
     setLessonStars({});
+    setCustomBoardDefs([]);
     layoutOverridesRef.current = {};
     setLayoutOverrides({});
     const defaultPassage = loadCustomText();
@@ -1179,9 +1263,126 @@ export default function App() {
     setConfig(DEFAULT_CONFIG);
     setShowMore(false);
     setShowStats(false);
+    setShowAddBoard(false);
     restartTest(DEFAULT_CONFIG, defaultPassage);
     showToast('Local cache cleared', 1800);
   }, [restartTest, showToast]);
+
+  const handleAddCustomBoard = useCallback(
+    (def: CustomBoardDef) => {
+      setCustomBoardDefs((prev) => {
+        const idx = prev.findIndex((b) => b.id === def.id);
+        const next = idx >= 0 ? prev.map((b, i) => (i === idx ? def : b)) : [...prev, def];
+        saveCustomBoards(next);
+        return next;
+      });
+      updateConfig({ boardId: def.id }, false);
+      showToast(`Added ${def.shortLabel}`, 1800);
+    },
+    [showToast, updateConfig],
+  );
+
+  const handleRemoveCustomBoard = useCallback(
+    (boardId: string) => {
+      let removedName = '';
+      setCustomBoardDefs((prev) => {
+        const target = prev.find((b) => b.id === boardId);
+        removedName = target?.shortLabel || boardId;
+        const next = prev.filter((b) => b.id !== boardId);
+        saveCustomBoards(next);
+        return next;
+      });
+      if (engineRef.current.config.boardId === boardId) {
+        updateConfig({ boardId: DEFAULT_CONFIG.boardId }, false);
+      }
+      showToast(`Removed ${removedName}`, 1600);
+    },
+    [showToast, updateConfig],
+  );
+
+  const handleRenameCustomBoard = useCallback(
+    (boardId: string, newLabel: string) => {
+      const trimmed = newLabel.trim();
+      if (!trimmed) return;
+      setCustomBoardDefs((prev) => {
+        const next = prev.map((b) =>
+          b.id === boardId ? { ...b, label: trimmed, shortLabel: trimmed } : b,
+        );
+        saveCustomBoards(next);
+        return next;
+      });
+      showToast(`Renamed to ${trimmed}`, 1600);
+    },
+    [showToast],
+  );
+
+  // Two-way deep link support: ?atlas=<id|url> or #add=<id> / #atlas=<id>
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    const link = parseCadenceDeepLink(window.location);
+    if (!link) return;
+
+    const targetLower = link.boardId.toLowerCase();
+    const saved = customBoardDefs.find(
+      (b) =>
+        b.sourceId.toLowerCase() === targetLower ||
+        b.id.toLowerCase() === `atlas:${targetLower}`,
+    );
+    if (saved) {
+      deepLinkHandledRef.current = true;
+      updateConfig({ boardId: saved.id }, false);
+      showToast(`Switched to ${saved.shortLabel}`, 1900);
+      clearCadenceDeepLink();
+      return;
+    }
+
+    const builtIn = COMPILED_BOARDS[targetLower];
+    if (builtIn) {
+      deepLinkHandledRef.current = true;
+      updateConfig({ boardId: builtIn.id }, false);
+      showToast(`Switched to ${builtIn.shortLabel}`, 1900);
+      clearCadenceDeepLink();
+      return;
+    }
+
+    let cancelled = false;
+    if (!deepLinkFetchRef.current) {
+      deepLinkFetchRef.current = fetchAtlasFromUrl(link.normalizedUrl);
+    }
+    void deepLinkFetchRef.current.then((res) => {
+      if (cancelled || deepLinkHandledRef.current) return;
+      deepLinkHandledRef.current = true;
+      if (res.ok) {
+        const match =
+          res.boards.find((b) => (b.id || '').toLowerCase() === targetLower) ||
+          (res.boards.length === 1 ? res.boards[0] : undefined);
+        if (match) {
+          const converted = convertAtlasBoard(match, getDefaultVariantIndex(match), link.atlasOpenUrl);
+          if (!('error' in converted)) {
+            handleAddCustomBoard(converted.def);
+            showToast(`Imported ${converted.def.shortLabel} from Atlas`, 2200);
+            clearCadenceDeepLink();
+            return;
+          }
+        }
+      }
+      setDeepLinkPrefill({
+        url: link.atlasOpenUrl,
+        corsFallback: !res.ok && res.kind === 'cors'
+          ? { openUrl: res.atlasOpenUrl, boardId: res.boardId || link.boardId }
+          : null,
+        error: !res.ok ? res.message : `Could not auto-import "${link.boardId}" — paste its JSON below.`,
+      });
+      setShowMore(false);
+      setTypingMode(false);
+      setShowAddBoard(true);
+      clearCadenceDeepLink();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customBoardDefs, handleAddCustomBoard, setTypingMode, showToast, updateConfig]);
 
   const handleSaveCustomText = (text: string) => {
     saveCustomText(text);
@@ -1240,12 +1441,17 @@ export default function App() {
 
   const commands: PaletteCommand[] = useMemo(
     () => [
-      ...BOARD_LIST.map((b) => ({
+      ...[...BOARD_LIST, ...customBoards].map((b) => ({
         group: 'board',
         label: b.label,
         active: config.boardId === b.id,
         run: () => updateConfig({ boardId: b.id }, false),
       })),
+      {
+        group: 'board',
+        label: 'add custom board from atlas…',
+        run: () => setShowAddBoard(true),
+      },
       ...LAYOUT_OPTIONS.map((l) => ({
         group: 'layout',
         label: l.optionLabel,
@@ -1407,6 +1613,7 @@ export default function App() {
     ],
     [
       config,
+      customBoards,
       handleClearLocalCache,
       handleResetLayoutKeys,
       hasCustomKeys,
@@ -1460,6 +1667,7 @@ export default function App() {
         <Toolbar
           config={config}
           boardShortLabel={activeBoard.shortLabel}
+          customBoards={customBoards}
           theme={theme}
           practice={practice}
           showMore={showMore}
@@ -1518,6 +1726,11 @@ export default function App() {
             setShowMore(false);
             setTypingMode(false);
             setShowCustomModal(true);
+          }}
+          onOpenAddBoard={() => {
+            setShowMore(false);
+            setTypingMode(false);
+            setShowAddBoard(true);
           }}
           onNewWeakSet={startWeakPractice}
           onClearCache={handleClearLocalCache}
@@ -1650,12 +1863,15 @@ export default function App() {
       {showStats && (
         <StatsModal
           history={historyData}
-          keyStats={lifetimeKeyStats}
+          statsRevision={statsRevision}
           board={activeBoard}
+          boardsMap={allBoardsMap}
+          layoutId={config.layoutId}
+          layoutLabel={PARSED_LAYOUTS[config.layoutId]?.label || config.layoutId}
           keyMap={keyMap}
           onClose={() => setShowStats(false)}
           onPracticeWeak={startWeakPractice}
-          onClearAll={handleClearStats}
+          onClearScope={handleClearStats}
         />
       )}
 
@@ -1671,6 +1887,26 @@ export default function App() {
           initialText={customText}
           onSave={handleSaveCustomText}
           onClose={() => setShowCustomModal(false)}
+        />
+      )}
+
+      {showAddBoard && (
+        <AddBoardModal
+          customBoards={customBoards}
+          customBoardDefs={customBoardDefs}
+          activeBoardId={config.boardId}
+          palette={palette}
+          initialAtlasUrl={deepLinkPrefill?.url}
+          initialCorsFallback={deepLinkPrefill?.corsFallback}
+          initialError={deepLinkPrefill?.error}
+          onAddBoard={handleAddCustomBoard}
+          onSelectBoard={(boardId) => updateConfig({ boardId }, false)}
+          onRenameBoard={handleRenameCustomBoard}
+          onRemoveBoard={handleRemoveCustomBoard}
+          onClose={() => {
+            setShowAddBoard(false);
+            setDeepLinkPrefill(null);
+          }}
         />
       )}
     </div>

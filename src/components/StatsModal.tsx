@@ -1,10 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Download, Trash2, X, Zap } from 'lucide-react';
-import type { HistoryEntry, KeyStatsMap, TestMode } from '../types';
-import type { CompiledBoard } from '../data/boards';
-import type { KeyMappingResult } from '../data/layouts';
+import type { HistoryEntry, TestMode } from '../types';
+import { COMPILED_BOARDS, type CompiledBoard } from '../data/boards';
+import { type KeyMappingResult, type LayoutId, PARSED_LAYOUTS } from '../data/layouts';
 import { DURATIONS, WORD_TARGETS } from '../data/wordLists';
-import { getPb } from '../utils/storage';
+import {
+  filterHistoryByScope,
+  getAggregatedPb,
+  loadAggregatedKeyStats,
+  type StatsScope,
+} from '../utils/storage';
 import {
   calcDayStreak,
   downloadFile,
@@ -15,12 +20,15 @@ import { KeyboardHeatmap } from './KeyboardHeatmap';
 
 interface StatsModalProps {
   history: HistoryEntry[];
-  keyStats: KeyStatsMap;
+  statsRevision: number;
   board: CompiledBoard;
+  boardsMap?: Record<string, CompiledBoard>;
+  layoutId: LayoutId;
+  layoutLabel: string;
   keyMap: KeyMappingResult;
   onClose: () => void;
   onPracticeWeak: () => void;
-  onClearAll: () => void;
+  onClearScope: (scope: StatsScope) => void;
 }
 
 type HistoryFilter = 'all' | TestMode;
@@ -38,48 +46,97 @@ function inferMode(entry: HistoryEntry): TestMode {
 
 export function StatsModal({
   history,
-  keyStats,
+  statsRevision,
   board,
+  boardsMap,
+  layoutId,
+  layoutLabel,
   keyMap,
   onClose,
   onPracticeWeak,
-  onClearAll,
+  onClearScope,
 }: StatsModalProps) {
+  const [scope, setScope] = useState<StatsScope>('setup');
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [confirmClear, setConfirmClear] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const count = history.length;
-  const avgWpm = count ? Math.round(history.reduce((s, r) => s + r.wpm, 0) / count) : 0;
-  const avgAcc = count ? Math.round(history.reduce((s, r) => s + r.acc, 0) / count) : 0;
-  const bestWpm = count ? Math.max(...history.map((r) => r.wpm)) : 0;
+  const scopedHistory = useMemo(
+    () => filterHistoryByScope(history, scope, board.id, layoutId),
+    [history, scope, board.id, layoutId],
+  );
+
+  const scopedKeyStats = useMemo(
+    () => loadAggregatedKeyStats(scope, board.id, layoutId),
+    [scope, board.id, layoutId, statsRevision],
+  );
+
+  const count = scopedHistory.length;
+  const avgWpm = count ? Math.round(scopedHistory.reduce((s, r) => s + r.wpm, 0) / count) : 0;
+  const avgAcc = count ? Math.round(scopedHistory.reduce((s, r) => s + r.acc, 0) / count) : 0;
+  const bestWpm = count ? Math.max(...scopedHistory.map((r) => r.wpm)) : 0;
+  // Daily practice streak stays global across setups
   const streak = calcDayStreak(history);
 
   const filtered = useMemo(
-    () => (filter === 'all' ? history : history.filter((r) => inferMode(r) === filter)),
-    [history, filter],
+    () => (filter === 'all' ? scopedHistory : scopedHistory.filter((r) => inferMode(r) === filter)),
+    [scopedHistory, filter],
   );
 
   const chartData = useMemo(() => filtered.slice(0, 16).reverse(), [filtered]);
   const maxBarWpm = Math.max(...chartData.map((d) => d.wpm), 40);
   const chartBest = chartData.length ? Math.max(...chartData.map((d) => d.wpm)) : 0;
 
-  const pbCells = [
-    ...DURATIONS.map((d) => ({ label: `${d}s`, value: getPb(`tt-pb-time-${d}`) })),
-    ...WORD_TARGETS.map((n) => ({ label: `${n}w`, value: getPb(`tt-pb-words-${n}`) })),
-  ];
+  const pbCells = useMemo(
+    () => [
+      ...DURATIONS.map((d) => ({
+        label: `${d}s`,
+        value: getAggregatedPb(scope, board.id, layoutId, `tt-pb-time-${d}`),
+      })),
+      ...WORD_TARGETS.map((n) => ({
+        label: `${n}w`,
+        value: getAggregatedPb(scope, board.id, layoutId, `tt-pb-words-${n}`),
+      })),
+    ],
+    [scope, board.id, layoutId, statsRevision],
+  );
+
+  const scopeSlug =
+    scope === 'all'
+      ? 'all'
+      : scope === 'layout'
+        ? layoutId.replace(/[^a-z0-9]+/gi, '-')
+        : `${board.id}-${layoutId.replace(/[^a-z0-9]+/gi, '-')}`;
 
   const handleExportCsv = () => {
-    downloadFile('cadence-history.csv', historyToCsv(history), 'text/csv;charset=utf-8');
+    downloadFile(`cadence-history-${scopeSlug}.csv`, historyToCsv(scopedHistory), 'text/csv;charset=utf-8');
   };
 
   const handleExportJson = () => {
     downloadFile(
-      'cadence-backup.json',
-      JSON.stringify({ exportedAt: new Date().toISOString(), history, keyStats }, null, 2),
+      `cadence-backup-${scopeSlug}.json`,
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          scope,
+          boardId: scope === 'setup' ? board.id : undefined,
+          layoutId: scope === 'all' ? undefined : layoutId,
+          history: scopedHistory,
+          keyStats: scopedKeyStats,
+        },
+        null,
+        2,
+      ),
       'application/json',
     );
   };
+
+  const scopeSubtitle =
+    scope === 'setup'
+      ? `${board.shortLabel} · ${layoutLabel}`
+      : scope === 'layout'
+        ? `${layoutLabel} · all boards`
+        : 'All boards & layouts';
 
   const hovered = hoveredIdx !== null ? chartData[hoveredIdx] : null;
 
@@ -96,104 +153,142 @@ export function StatsModal({
       />
 
       <div className="modal-card-anim tt-scroll relative z-10 w-full max-w-[1120px] max-h-[92vh] overflow-y-auto rounded-2xl border border-[var(--tt-border-strong)] bg-[var(--tt-modal)] px-5 py-5 sm:px-7 sm:py-6 shadow-[0_24px_70px_var(--tt-shadow)] flex flex-col gap-5">
-        {/* 1. Calm Header + Inline Summary Metrics */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--tt-border)]">
-          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-            <h2 className="text-base font-semibold tracking-tight text-[var(--tt-text)]">
-              Progress
-            </h2>
-            <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 font-typing text-xs tabular-nums">
-              <span>
-                <strong className="text-[var(--tt-main)] text-base font-semibold">{avgWpm}</strong>{' '}
-                <span className="text-[var(--tt-sub)] font-sans">avg wpm</span>
+        {/* 1. Calm Header + Scope Switcher + Inline Summary Metrics */}
+        <div className="flex flex-col gap-3 pb-4 border-b border-[var(--tt-border)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 className="text-base font-semibold tracking-tight text-[var(--tt-text)]">
+                Progress
+              </h2>
+              <span className="text-xs font-typing text-[var(--tt-sub)]">
+                {scopeSubtitle}
               </span>
-              <span>
-                <strong className="text-[var(--tt-text)] text-base font-medium">{bestWpm}</strong>{' '}
-                <span className="text-[var(--tt-sub)] font-sans">peak</span>
-              </span>
-              <span>
-                <strong className="text-[var(--tt-text)] text-base font-medium">{avgAcc}%</strong>{' '}
-                <span className="text-[var(--tt-sub)] font-sans">acc</span>
-              </span>
-              <span>
-                <strong className="text-[var(--tt-text)] text-base font-medium">{count}</strong>{' '}
-                <span className="text-[var(--tt-sub)] font-sans">runs</span>
-              </span>
-              <span>
-                <strong className="text-[var(--tt-text)] text-base font-medium">{streak}d</strong>{' '}
-                <span className="text-[var(--tt-sub)] font-sans">streak</span>
-              </span>
+              <div
+                className="flex items-center gap-0.5 ml-1 font-typing"
+                role="tablist"
+                aria-label="Statistics scope"
+              >
+                {(
+                  [
+                    { id: 'setup', label: 'This setup' },
+                    { id: 'layout', label: 'Layout' },
+                    { id: 'all', label: 'All' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === item.id}
+                    onClick={() => {
+                      setScope(item.id);
+                      setConfirmClear(false);
+                      setHoveredIdx(null);
+                    }}
+                    className={`px-2 py-0.5 rounded-md text-[11px] transition-colors cursor-pointer whitespace-nowrap ${
+                      scope === item.id
+                        ? 'bg-[var(--tt-on-2)] text-[var(--tt-main)] font-medium'
+                        : 'text-[var(--tt-sub)] hover:text-[var(--tt-text)]'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={onPracticeWeak}
+                className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-main)] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Weak keys
+              </button>
+              {count > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-sub)] hover:text-[var(--tt-text)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-sub)] hover:text-[var(--tt-text)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    JSON
+                  </button>
+                </>
+              )}
+              {count > 0 && !confirmClear && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(true)}
+                  className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-error)]/12 text-[var(--tt-sub)] hover:text-[var(--tt-error)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear
+                </button>
+              )}
+              {confirmClear && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearScope(scope);
+                      setConfirmClear(false);
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-[var(--tt-error)] text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    {scope === 'all' ? 'Clear all' : 'Confirm'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="h-7 px-2 rounded-lg bg-[var(--tt-on)] text-[var(--tt-dim)] text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close stats"
+                className="w-8 h-8 ml-1 rounded-lg flex items-center justify-center text-[var(--tt-sub)] hover:text-[var(--tt-text)] hover:bg-[var(--tt-on)] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={onPracticeWeak}
-              className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-main)] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Zap className="w-3.5 h-3.5" />
-              Weak keys
-            </button>
-            {count > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-sub)] hover:text-[var(--tt-text)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-on)] text-[var(--tt-sub)] hover:text-[var(--tt-text)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  JSON
-                </button>
-              </>
-            )}
-            {count > 0 && !confirmClear && (
-              <button
-                type="button"
-                onClick={() => setConfirmClear(true)}
-                className="h-7 px-2.5 rounded-lg hover:bg-[var(--tt-error)]/12 text-[var(--tt-sub)] hover:text-[var(--tt-error)] text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear
-              </button>
-            )}
-            {confirmClear && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearAll();
-                    setConfirmClear(false);
-                  }}
-                  className="h-7 px-2.5 rounded-lg bg-[var(--tt-error)] text-white text-xs font-medium cursor-pointer"
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(false)}
-                  className="h-7 px-2 rounded-lg bg-[var(--tt-on)] text-[var(--tt-dim)] text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close stats"
-              className="w-8 h-8 ml-1 rounded-lg flex items-center justify-center text-[var(--tt-sub)] hover:text-[var(--tt-text)] hover:bg-[var(--tt-on)] transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 font-typing text-xs tabular-nums">
+            <span>
+              <strong className="text-[var(--tt-main)] text-base font-semibold">{avgWpm}</strong>{' '}
+              <span className="text-[var(--tt-sub)] font-sans">avg wpm</span>
+            </span>
+            <span>
+              <strong className="text-[var(--tt-text)] text-base font-medium">{bestWpm}</strong>{' '}
+              <span className="text-[var(--tt-sub)] font-sans">peak</span>
+            </span>
+            <span>
+              <strong className="text-[var(--tt-text)] text-base font-medium">{avgAcc}%</strong>{' '}
+              <span className="text-[var(--tt-sub)] font-sans">acc</span>
+            </span>
+            <span>
+              <strong className="text-[var(--tt-text)] text-base font-medium">{count}</strong>{' '}
+              <span className="text-[var(--tt-sub)] font-sans">runs</span>
+            </span>
+            <span>
+              <strong className="text-[var(--tt-text)] text-base font-medium">{streak}d</strong>{' '}
+              <span className="text-[var(--tt-sub)] font-sans">streak</span>
+            </span>
           </div>
         </div>
 
@@ -224,7 +319,11 @@ export function StatsModal({
             <div className="tt-scroll flex-1 overflow-y-auto max-h-[220px] pr-1">
               {filtered.length === 0 ? (
                 <div className="h-full flex items-center justify-center py-10 text-xs text-[var(--tt-sub)]">
-                  {count === 0 ? 'Complete a run to see your history here.' : 'No runs in this mode yet.'}
+                  {count === 0
+                    ? scope === 'setup'
+                      ? `No runs yet on ${board.shortLabel} · ${layoutLabel}.`
+                      : 'Complete a run to see your history here.'
+                    : 'No runs in this mode yet.'}
                 </div>
               ) : (
                 <table className="w-full text-left font-typing text-[11px]">
@@ -237,25 +336,42 @@ export function StatsModal({
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.slice(0, 14).map((r, i) => (
-                      <tr
-                        key={`${r.date}-${i}`}
-                        className="border-b border-[var(--tt-border)]/60 last:border-0 hover:bg-[var(--tt-on)] transition-colors"
-                      >
-                        <td className="py-2 pr-2 font-semibold text-[var(--tt-main)] tabular-nums">
-                          {r.wpm}
-                        </td>
-                        <td className="py-2 pr-2 text-[var(--tt-text)] tabular-nums">
-                          {r.acc}%
-                        </td>
-                        <td className="py-2 pr-2 text-[var(--tt-dim)] truncate max-w-[140px]">
-                          {r.label}
-                        </td>
-                        <td className="py-2 text-[var(--tt-sub)] text-right tabular-nums whitespace-nowrap">
-                          {formatWhen(r.date)}
-                        </td>
-                      </tr>
-                    ))}
+                    {filtered.slice(0, 14).map((r, i) => {
+                      const lookup = boardsMap || COMPILED_BOARDS;
+                      const runBoard = r.boardId ? lookup[r.boardId]?.shortLabel || r.boardId : '';
+                      const runLayout = r.layoutId ? PARSED_LAYOUTS[r.layoutId]?.label || r.layoutId : '';
+                      const setupTag =
+                        scope === 'all' && (runBoard || runLayout)
+                          ? [runBoard, runLayout].filter(Boolean).join(' · ')
+                          : scope === 'layout' && runBoard
+                            ? runBoard
+                            : '';
+                      return (
+                        <tr
+                          key={`${r.date}-${i}`}
+                          title={setupTag ? `${r.label} — ${setupTag}` : r.label}
+                          className="border-b border-[var(--tt-border)]/60 last:border-0 hover:bg-[var(--tt-on)] transition-colors"
+                        >
+                          <td className="py-2 pr-2 font-semibold text-[var(--tt-main)] tabular-nums">
+                            {r.wpm}
+                          </td>
+                          <td className="py-2 pr-2 text-[var(--tt-text)] tabular-nums">
+                            {r.acc}%
+                          </td>
+                          <td className="py-2 pr-2 text-[var(--tt-dim)] max-w-[165px]">
+                            <div className="truncate">{r.label}</div>
+                            {setupTag && (
+                              <div className="text-[10px] text-[var(--tt-sub)] truncate">
+                                {setupTag}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 text-[var(--tt-sub)] text-right tabular-nums whitespace-nowrap">
+                            {formatWhen(r.date)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -363,10 +479,16 @@ export function StatsModal({
         {/* 3. Full-Width Lifetime Accuracy Heatmap */}
         <div className="pt-5 border-t border-[var(--tt-border)]">
           <KeyboardHeatmap
-            keyStats={keyStats}
+            keyStats={scopedKeyStats}
             board={board}
             keyMap={keyMap}
-            title="Lifetime accuracy map"
+            title={
+              scope === 'setup'
+                ? `Accuracy map · ${board.shortLabel} · ${layoutLabel}`
+                : scope === 'layout'
+                  ? `Accuracy map · ${layoutLabel}`
+                  : 'Lifetime accuracy map'
+            }
             compact
           />
         </div>

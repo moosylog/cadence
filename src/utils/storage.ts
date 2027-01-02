@@ -2,6 +2,7 @@ import type { HistoryEntry, KeyStatsMap, TestMode, ThemeMode, TypingConfig } fro
 import { ACCENTS, DURATIONS, SOUND_PACKS, WORD_TARGETS } from '../data/wordLists';
 import { type BoardId, COMPILED_BOARDS } from '../data/boards';
 import { type ColorHintMode, type LayoutId, normalizeLayoutId, SPLIT_LESSONS } from '../data/layouts';
+import type { CustomBoardDef } from './atlas';
 import type { BigramStatsMap } from './bigrams';
 
 const mem: Record<string, string> = {};
@@ -99,6 +100,7 @@ export function loadConfig(): TypingConfig {
     if (resolvedAccent === 'ember') resolvedAccent = 'sage';
   }
 
+  const customBoardIds = new Set(loadCustomBoards().map((b) => b.id));
   return {
     mode: c.mode && validModes.includes(c.mode) ? c.mode : DEFAULT_CONFIG.mode,
     duration: DURATIONS.includes(c.duration as (typeof DURATIONS)[number])
@@ -129,7 +131,9 @@ export function loadConfig(): TypingConfig {
     pacerMode: c.pacerMode && ['off', 'pb', 'custom'].includes(c.pacerMode) ? c.pacerMode : 'off',
     pacerWpm: typeof c.pacerWpm === 'number' && c.pacerWpm >= 20 && c.pacerWpm <= 220 ? Math.round(c.pacerWpm) : 75,
     boardId:
-      c.boardId && c.boardId in COMPILED_BOARDS ? c.boardId : DEFAULT_CONFIG.boardId,
+      c.boardId && (c.boardId in COMPILED_BOARDS || customBoardIds.has(c.boardId))
+        ? c.boardId
+        : DEFAULT_CONFIG.boardId,
     layoutId: normalizeLayoutId(c.layoutId),
     colorHint: c.colorHint && validHints.includes(c.colorHint) ? c.colorHint : DEFAULT_CONFIG.colorHint,
     showKeyboard: typeof c.showKeyboard === 'boolean' ? c.showKeyboard : true,
@@ -171,20 +175,128 @@ export function saveTheme(theme: ThemeMode): void {
   ls.setItem('tt-theme', theme);
 }
 
+export type StatsScope = 'setup' | 'layout' | 'all';
+
+type ScopedKeyStatsStore = Record<string, KeyStatsMap>;
+type ScopedBigramStatsStore = Record<string, BigramStatsMap>;
+type ScopedPbStore = Record<string, Record<string, number>>;
+
+export function getStatsScopeKey(boardId: BoardId, layoutId: LayoutId): string {
+  return `${boardId}:${layoutId}`;
+}
+
 export function loadHistory(): HistoryEntry[] {
   return readJSON<HistoryEntry[]>('tt-history', []);
 }
 
 export function saveHistory(entries: HistoryEntry[]): void {
-  ls.setItem('tt-history', JSON.stringify(entries.slice(0, 100)));
+  ls.setItem('tt-history', JSON.stringify(entries.slice(0, 500)));
 }
 
-export function loadKeyStats(): KeyStatsMap {
-  return readJSON<KeyStatsMap>('tt-keystats', {});
+export function filterHistoryByScope(
+  entries: HistoryEntry[],
+  scope: StatsScope,
+  boardId: BoardId,
+  layoutId: LayoutId,
+): HistoryEntry[] {
+  if (scope === 'all') return entries;
+  if (scope === 'layout') return entries.filter((e) => e.layoutId === layoutId);
+  return entries.filter((e) => e.boardId === boardId && e.layoutId === layoutId);
 }
 
-export function saveKeyStats(stats: KeyStatsMap): void {
-  ls.setItem('tt-keystats', JSON.stringify(stats));
+/** One-time lossless migration from legacy global stats into board+layout scoped buckets */
+export function migrateLegacyStats(defaultBoardId: BoardId, defaultLayoutId: LayoutId): void {
+  if (ls.getItem('tt-stats-migrated-v1') === '1') return;
+  const scopeKey = getStatsScopeKey(defaultBoardId, defaultLayoutId);
+
+  const legacyHistory = readJSON<HistoryEntry[]>('tt-history', []);
+  if (legacyHistory.length > 0) {
+    let changed = false;
+    const stamped = legacyHistory.map((entry) => {
+      if (entry.boardId && entry.layoutId) return entry;
+      changed = true;
+      return {
+        ...entry,
+        boardId: entry.boardId ?? defaultBoardId,
+        layoutId: entry.layoutId ?? defaultLayoutId,
+      };
+    });
+    if (changed) saveHistory(stamped);
+  }
+
+  const legacyKs = readJSON<KeyStatsMap>('tt-keystats', {});
+  const ksStore = readJSON<ScopedKeyStatsStore>('tt-keystats-v2', {});
+  if (Object.keys(legacyKs).length > 0 && !ksStore[scopeKey]) {
+    ksStore[scopeKey] = legacyKs;
+    ls.setItem('tt-keystats-v2', JSON.stringify(ksStore));
+  }
+
+  const legacyBg = readJSON<BigramStatsMap>('tt-bigrams', {});
+  const bgStore = readJSON<ScopedBigramStatsStore>('tt-bigrams-v2', {});
+  if (Object.keys(legacyBg).length > 0 && !bgStore[scopeKey]) {
+    bgStore[scopeKey] = legacyBg;
+    ls.setItem('tt-bigrams-v2', JSON.stringify(bgStore));
+  }
+
+  const pbStore = readJSON<ScopedPbStore>('tt-pb-v2', {});
+  const legacyPbKeys = ls.keys().filter((k) => k.startsWith('tt-pb-') && k !== 'tt-pb-v2');
+  if (legacyPbKeys.length > 0) {
+    const bucket = pbStore[scopeKey] ? { ...pbStore[scopeKey] } : {};
+    let touched = false;
+    for (const k of legacyPbKeys) {
+      const val = Number(ls.getItem(k) || 0) || 0;
+      if (val > 0 && val > (bucket[k] || 0)) {
+        bucket[k] = val;
+        touched = true;
+      }
+    }
+    if (touched) {
+      pbStore[scopeKey] = bucket;
+      ls.setItem('tt-pb-v2', JSON.stringify(pbStore));
+    }
+  }
+
+  ls.setItem('tt-stats-migrated-v1', '1');
+}
+
+function mergeKeyStatsMaps(maps: KeyStatsMap[]): KeyStatsMap {
+  const out: KeyStatsMap = {};
+  for (const m of maps) {
+    for (const [ch, st] of Object.entries(m)) {
+      const cur = out[ch] || { count: 0, errors: 0 };
+      out[ch] = { count: cur.count + st.count, errors: cur.errors + st.errors };
+    }
+  }
+  return out;
+}
+
+export function loadKeyStats(boardId?: BoardId, layoutId?: LayoutId): KeyStatsMap {
+  if (!boardId || !layoutId) return readJSON<KeyStatsMap>('tt-keystats', {});
+  const store = readJSON<ScopedKeyStatsStore>('tt-keystats-v2', {});
+  return store[getStatsScopeKey(boardId, layoutId)] || {};
+}
+
+export function loadAggregatedKeyStats(
+  scope: StatsScope,
+  boardId: BoardId,
+  layoutId: LayoutId,
+): KeyStatsMap {
+  const store = readJSON<ScopedKeyStatsStore>('tt-keystats-v2', {});
+  if (scope === 'setup') return store[getStatsScopeKey(boardId, layoutId)] || {};
+  const matched = Object.entries(store)
+    .filter(([key]) => (scope === 'all' ? true : key.endsWith(`:${layoutId}`)))
+    .map(([, val]) => val);
+  return mergeKeyStatsMaps(matched);
+}
+
+export function saveKeyStats(stats: KeyStatsMap, boardId?: BoardId, layoutId?: LayoutId): void {
+  if (!boardId || !layoutId) {
+    ls.setItem('tt-keystats', JSON.stringify(stats));
+    return;
+  }
+  const store = readJSON<ScopedKeyStatsStore>('tt-keystats-v2', {});
+  store[getStatsScopeKey(boardId, layoutId)] = stats;
+  ls.setItem('tt-keystats-v2', JSON.stringify(store));
 }
 
 export function getPbKey(mode: TestMode, duration: number, wordTarget: number): string {
@@ -193,21 +305,97 @@ export function getPbKey(mode: TestMode, duration: number, wordTarget: number): 
   return `tt-pb-${mode}`;
 }
 
-export function getPb(key: string): number {
-  return Number(ls.getItem(key) || 0) || 0;
+export function getPb(key: string, boardId?: BoardId, layoutId?: LayoutId): number {
+  if (!boardId || !layoutId) return Number(ls.getItem(key) || 0) || 0;
+  const store = readJSON<ScopedPbStore>('tt-pb-v2', {});
+  return store[getStatsScopeKey(boardId, layoutId)]?.[key] || 0;
 }
 
-export function setPb(key: string, wpm: number): void {
-  ls.setItem(key, String(wpm));
+export function getAggregatedPb(
+  scope: StatsScope,
+  boardId: BoardId,
+  layoutId: LayoutId,
+  key: string,
+): number {
+  const store = readJSON<ScopedPbStore>('tt-pb-v2', {});
+  if (scope === 'setup') return store[getStatsScopeKey(boardId, layoutId)]?.[key] || 0;
+  let best = 0;
+  for (const [scopeKey, bucket] of Object.entries(store)) {
+    if (scope === 'layout' && !scopeKey.endsWith(`:${layoutId}`)) continue;
+    const val = bucket[key] || 0;
+    if (val > best) best = val;
+  }
+  return best;
+}
+
+export function setPb(key: string, wpm: number, boardId?: BoardId, layoutId?: LayoutId): void {
+  if (!boardId || !layoutId) {
+    ls.setItem(key, String(wpm));
+    return;
+  }
+  const store = readJSON<ScopedPbStore>('tt-pb-v2', {});
+  const scopeKey = getStatsScopeKey(boardId, layoutId);
+  const bucket = store[scopeKey] ? { ...store[scopeKey] } : {};
+  bucket[key] = wpm;
+  store[scopeKey] = bucket;
+  ls.setItem('tt-pb-v2', JSON.stringify(store));
+}
+
+export function clearStatsForScope(
+  scope: StatsScope,
+  boardId: BoardId,
+  layoutId: LayoutId,
+): HistoryEntry[] {
+  if (scope === 'all') {
+    clearAllStats();
+    return [];
+  }
+
+  const matchesScope = (entry: HistoryEntry) =>
+    scope === 'layout'
+      ? entry.layoutId === layoutId
+      : entry.boardId === boardId && entry.layoutId === layoutId;
+  const keyMatchesScope = (scopeKey: string) =>
+    scope === 'layout'
+      ? scopeKey.endsWith(`:${layoutId}`)
+      : scopeKey === getStatsScopeKey(boardId, layoutId);
+
+  const remainingHistory = loadHistory().filter((e) => !matchesScope(e));
+  saveHistory(remainingHistory);
+
+  const ksStore = readJSON<ScopedKeyStatsStore>('tt-keystats-v2', {});
+  for (const k of Object.keys(ksStore)) {
+    if (keyMatchesScope(k)) delete ksStore[k];
+  }
+  ls.setItem('tt-keystats-v2', JSON.stringify(ksStore));
+
+  const bgStore = readJSON<ScopedBigramStatsStore>('tt-bigrams-v2', {});
+  for (const k of Object.keys(bgStore)) {
+    if (keyMatchesScope(k)) delete bgStore[k];
+  }
+  ls.setItem('tt-bigrams-v2', JSON.stringify(bgStore));
+
+  const pbStore = readJSON<ScopedPbStore>('tt-pb-v2', {});
+  for (const k of Object.keys(pbStore)) {
+    if (keyMatchesScope(k)) delete pbStore[k];
+  }
+  ls.setItem('tt-pb-v2', JSON.stringify(pbStore));
+
+  return remainingHistory;
 }
 
 export function clearAllStats(): void {
   ls.removeItem('tt-history');
   ls.removeItem('tt-keystats');
+  ls.removeItem('tt-keystats-v2');
   ls.removeItem('tt-bigrams');
+  ls.removeItem('tt-bigrams-v2');
+  ls.removeItem('tt-pb-v2');
   ls.keys()
     .filter((k) => k.startsWith('tt-pb-'))
     .forEach((k) => ls.removeItem(k));
+  // Mark migrated so removed legacy keys never resurrect
+  ls.setItem('tt-stats-migrated-v1', '1');
 }
 
 export function clearLocalCache(): void {
@@ -243,12 +431,20 @@ export function saveLessonStar(boardId: BoardId, layoutId: LayoutId, lessonId: s
   return cur;
 }
 
-export function loadBigramStats(): BigramStatsMap {
-  return readJSON<BigramStatsMap>('tt-bigrams', {});
+export function loadBigramStats(boardId?: BoardId, layoutId?: LayoutId): BigramStatsMap {
+  if (!boardId || !layoutId) return readJSON<BigramStatsMap>('tt-bigrams', {});
+  const store = readJSON<ScopedBigramStatsStore>('tt-bigrams-v2', {});
+  return store[getStatsScopeKey(boardId, layoutId)] || {};
 }
 
-export function saveBigramStats(stats: BigramStatsMap): void {
-  ls.setItem('tt-bigrams', JSON.stringify(stats));
+export function saveBigramStats(stats: BigramStatsMap, boardId?: BoardId, layoutId?: LayoutId): void {
+  if (!boardId || !layoutId) {
+    ls.setItem('tt-bigrams', JSON.stringify(stats));
+    return;
+  }
+  const store = readJSON<ScopedBigramStatsStore>('tt-bigrams-v2', {});
+  store[getStatsScopeKey(boardId, layoutId)] = stats;
+  ls.setItem('tt-bigrams-v2', JSON.stringify(store));
 }
 
 export type LayoutOverridesMap = Record<string, Record<string, string>>;
@@ -283,4 +479,22 @@ export function saveTodayWarmup(wpm: number, acc: number): WarmupRecord {
   const rec: WarmupRecord = { date: getTodayKey(), completed: true, wpm, acc };
   ls.setItem('tt-warmup', JSON.stringify(rec));
   return rec;
+}
+
+export function loadCustomBoards(): CustomBoardDef[] {
+  const raw = readJSON<unknown>('tt-custom-boards', []);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (b): b is CustomBoardDef =>
+      Boolean(b) &&
+      typeof b === 'object' &&
+      typeof (b as CustomBoardDef).id === 'string' &&
+      typeof (b as CustomBoardDef).label === 'string' &&
+      Array.isArray((b as CustomBoardDef).keys) &&
+      (b as CustomBoardDef).keys.length >= 10,
+  );
+}
+
+export function saveCustomBoards(boards: CustomBoardDef[]): void {
+  ls.setItem('tt-custom-boards', JSON.stringify(boards));
 }

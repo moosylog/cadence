@@ -28,7 +28,7 @@ import type {
   TypingConfig,
 } from '../types';
 import { ACCENTS, DURATIONS, SOUND_PACKS, WORD_TARGETS } from '../data/wordLists';
-import { BOARD_LIST, type BoardId } from '../data/boards';
+import { BOARD_LIST, type BoardId, type CompiledBoard } from '../data/boards';
 import {
   type ColorHintMode,
   LAYOUT_OPTIONS,
@@ -40,6 +40,7 @@ import type { LessonStarsMap } from '../utils/storage';
 interface ToolbarProps {
   config: TypingConfig;
   boardShortLabel: string;
+  customBoards: CompiledBoard[];
   theme: ThemeMode;
   practice: boolean;
   showMore: boolean;
@@ -78,6 +79,7 @@ interface ToolbarProps {
   onOpenStats: () => void;
   onOpenPalette: () => void;
   onOpenCustomText: () => void;
+  onOpenAddBoard: () => void;
   onNewWeakSet: () => void;
   onClearCache: () => void;
 }
@@ -114,6 +116,7 @@ export function Toolbar(props: ToolbarProps) {
   const {
     config,
     boardShortLabel,
+    customBoards,
     theme,
     practice,
     showMore,
@@ -452,14 +455,34 @@ export function Toolbar(props: ToolbarProps) {
             <select
               id="board-select"
               value={config.boardId}
-              onChange={(e) => props.onSetBoard(e.target.value as BoardId)}
+              onChange={(e) => {
+                if (e.target.value === '__add_atlas__') {
+                  props.onOpenAddBoard();
+                  return;
+                }
+                props.onSetBoard(e.target.value as BoardId);
+              }}
               className="appearance-none h-7 pl-2 pr-6 rounded-md bg-transparent text-xs font-medium text-[var(--tt-dim)] hover:text-[var(--tt-text)] hover:bg-[var(--tt-on)] transition-colors cursor-pointer"
             >
-              {BOARD_LIST.map((b) => (
-                <option key={b.id} value={b.id} className="bg-[var(--tt-modal)] text-[var(--tt-text)]">
-                  {b.label} ({b.keyCount})
-                </option>
-              ))}
+              <optgroup label="Built-in" className="bg-[var(--tt-modal)] text-[var(--tt-sub)]">
+                {BOARD_LIST.map((b) => (
+                  <option key={b.id} value={b.id} className="bg-[var(--tt-modal)] text-[var(--tt-text)]">
+                    {b.label} ({b.keyCount})
+                  </option>
+                ))}
+              </optgroup>
+              {customBoards.length > 0 && (
+                <optgroup label="Custom" className="bg-[var(--tt-modal)] text-[var(--tt-sub)]">
+                  {customBoards.map((b) => (
+                    <option key={b.id} value={b.id} className="bg-[var(--tt-modal)] text-[var(--tt-text)]">
+                      {b.label} ({b.keyCount})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <option value="__add_atlas__" className="bg-[var(--tt-modal)] text-[var(--tt-main)]">
+                More keyboards…
+              </option>
             </select>
             <ChevronDown
               className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--tt-sub)]"

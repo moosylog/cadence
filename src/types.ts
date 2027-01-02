@@ -107,6 +107,7 @@ export interface TestResult {
   lessonStars?: number;
   lessonTitle?: string;
   boardLabel?: string;
+  layoutLabel?: string;
   warmupStage?: number;
   warmupTotal?: number;
   warmupLabel?: string;
@@ -122,6 +123,8 @@ export interface HistoryEntry {
   date: number;
   label: string;
   mode?: TestMode;
+  boardId?: BoardId;
+  layoutId?: LayoutId;
 }
 
 export interface CustomTextPreset {

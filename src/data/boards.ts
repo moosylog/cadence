@@ -1,27 +1,24 @@
-// Split keyboard geometry for 14 popular ergonomic split keyboards
-// Sources: moosylog/cortex (Glove80, Go60, Voyager, Orca Echo, Corne, Corne 3x5)
-//          qmk/qmk_firmware (Sofle, Lily58, Moonlander, Iris, Kyria, ErgoDox EZ, Ferris Sweep, Silakka54)
+// Split keyboard geometry for 9 popular ergonomic split keyboards
+// Sources: moosylog/cortex (Glove80, Go60, Voyager, Orca Echo, Corne 3x5)
+//          qmk/qmk_firmware (Lily58, Moonlander, Kyria, Ferris Sweep)
 // Tuple: [x, y, w, h, rotDeg, pivotX, pivotY, hand, row, col]
 // col: 5=outer pinky, 4=pinky, 3=ring, 2=middle, 1=index, 0=inner index, -9=thumb, -1=inner button
 // Addon: [shape, x, y, w, h, rotDeg, pivotX, pivotY, label]
 
 export type Hand = "L" | "R";
 export type RowName = "fn" | "num" | "top" | "home" | "bottom" | "extra" | "-";
-export type BoardId =
+export type BuiltInBoardId =
   | "glove80"
   | "go60"
   | "voyager"
   | "orca-echo"
-  | "corne"
   | "corne5"
-  | "sofle"
   | "lily58"
   | "moonlander"
-  | "iris"
   | "kyria"
-  | "ergodox"
-  | "sweep"
-  | "silakka54";
+  | "sweep";
+
+export type BoardId = BuiltInBoardId | (string & {});
 
 export type RawKeyTuple = readonly [
   number, number, number, number, number, number, number, Hand, RowName, number
@@ -34,9 +31,14 @@ export type RawAddonTuple = readonly [
 export interface RawBoardDef {
   id: BoardId;
   label: string;
+  shortLabel?: string;
   keyCount: number;
   keys: readonly RawKeyTuple[];
   addons: readonly RawAddonTuple[];
+  /** Optional explicit finger index (0..8) override keyed by physical key index */
+  fingerOverrides?: Record<number, number>;
+  /** Optional default thumb legend from Atlas defaults keyed by physical key index */
+  defaultThumbLabels?: Record<number, string>;
 }
 
 export interface BoardKey {
@@ -83,23 +85,20 @@ export interface CompiledBoard {
   bounds: [number, number, number, number];
   /** char lookup helper: 3 rows x 10 cols -> key index */
   slots: (number | null)[][];
+  /** Optional default thumb legends imported from Atlas keyed by physical key index */
+  defaultThumbLabels?: Record<number, string>;
 }
 
-const SHORT_LABELS: Record<BoardId, string> = {
+const SHORT_LABELS: Record<BuiltInBoardId, string> = {
   glove80: "Glove80",
   go60: "Go60",
   voyager: "Voyager",
   "orca-echo": "Orca Echo",
-  corne: "Corne",
   corne5: "Corne 3x5",
-  sofle: "Sofle",
   lily58: "Lily58",
   moonlander: "Moonlander",
-  iris: "Iris",
   kyria: "Kyria",
-  ergodox: "ErgoDox EZ",
   sweep: "Sweep",
-  silakka54: "Silakka54",
 };
 
 const ALPHA_ROWS: readonly RowName[] = ["top", "home", "bottom"];
@@ -404,56 +403,6 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
     ],
   },
   {
-    id: "corne",
-    label: "Corne (CRKBD)",
-    keyCount: 42,
-    keys: [
-      [0,0.37,1,1,0,0,0,"L","top",5],
-      [1,0.37,1,1,0,0,0,"L","top",4],
-      [2,0.12,1,1,0,0,0,"L","top",3],
-      [3,0,1,1,0,0,0,"L","top",2],
-      [4,0.12,1,1,0,0,0,"L","top",1],
-      [5,0.24,1,1,0,0,0,"L","top",0],
-      [8,0.24,1,1,0,0,0,"R","top",0],
-      [9,0.12,1,1,0,0,0,"R","top",1],
-      [10,0,1,1,0,0,0,"R","top",2],
-      [11,0.12,1,1,0,0,0,"R","top",3],
-      [12,0.37,1,1,0,0,0,"R","top",4],
-      [13,0.37,1,1,0,0,0,"R","top",5],
-      [0,1.37,1,1,0,0,0,"L","home",5],
-      [1,1.37,1,1,0,0,0,"L","home",4],
-      [2,1.12,1,1,0,0,0,"L","home",3],
-      [3,1,1,1,0,0,0,"L","home",2],
-      [4,1.12,1,1,0,0,0,"L","home",1],
-      [5,1.24,1,1,0,0,0,"L","home",0],
-      [8,1.24,1,1,0,0,0,"R","home",0],
-      [9,1.12,1,1,0,0,0,"R","home",1],
-      [10,1,1,1,0,0,0,"R","home",2],
-      [11,1.12,1,1,0,0,0,"R","home",3],
-      [12,1.37,1,1,0,0,0,"R","home",4],
-      [13,1.37,1,1,0,0,0,"R","home",5],
-      [0,2.37,1,1,0,0,0,"L","bottom",5],
-      [1,2.37,1,1,0,0,0,"L","bottom",4],
-      [2,2.12,1,1,0,0,0,"L","bottom",3],
-      [3,2,1,1,0,0,0,"L","bottom",2],
-      [4,2.12,1,1,0,0,0,"L","bottom",1],
-      [5,2.24,1,1,0,0,0,"L","bottom",0],
-      [8,2.24,1,1,0,0,0,"R","bottom",0],
-      [9,2.12,1,1,0,0,0,"R","bottom",1],
-      [10,2,1,1,0,0,0,"R","bottom",2],
-      [11,2.12,1,1,0,0,0,"R","bottom",3],
-      [12,2.37,1,1,0,0,0,"R","bottom",4],
-      [13,2.37,1,1,0,0,0,"R","bottom",5],
-      [3.5,3.12,1,1,0,0,0,"L","-",-9],
-      [4.5,3.12,1,1,12,4.5,4.12,"L","-",-9],
-      [5.48,2.83,1,1.5,24,5.48,4.33,"L","-",-9],
-      [7.52,2.83,1,1.5,-24,8.52,4.33,"R","-",-9],
-      [8.5,3.12,1,1,-12,9.5,4.12,"R","-",-9],
-      [9.5,3.12,1,1,0,0,0,"R","-",-9]
-    ],
-    addons: [],
-  },
-  {
     id: "corne5",
     label: "Corne 3x5 (36-key)",
     keyCount: 36,
@@ -494,74 +443,6 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
       [6.52,2.83,1,1.5,-24,7.52,4.33,"R","-",-9],
       [7.5,3.12,1,1,-12,8.5,4.12,"R","-",-9],
       [8.5,3.12,1,1,0,0,0,"R","-",-9]
-    ],
-    addons: [],
-  },
-  {
-    id: "sofle",
-    label: "Sofle",
-    keyCount: 60,
-    keys: [
-      [0,0.5,1,1,0,0,0,"L","num",5],
-      [1,0.38,1,1,0,0,0,"L","num",4],
-      [2,0.13,1,1,0,0,0,"L","num",3],
-      [3,0,1,1,0,0,0,"L","num",2],
-      [4,0.13,1,1,0,0,0,"L","num",1],
-      [5,0.25,1,1,0,0,0,"L","num",0],
-      [10.6,0.25,1,1,0,0,0,"R","num",0],
-      [11.6,0.13,1,1,0,0,0,"R","num",1],
-      [12.6,0,1,1,0,0,0,"R","num",2],
-      [13.6,0.13,1,1,0,0,0,"R","num",3],
-      [14.6,0.38,1,1,0,0,0,"R","num",4],
-      [15.6,0.5,1,1,0,0,0,"R","num",5],
-      [0,1.5,1,1,0,0,0,"L","top",5],
-      [1,1.38,1,1,0,0,0,"L","top",4],
-      [2,1.13,1,1,0,0,0,"L","top",3],
-      [3,1,1,1,0,0,0,"L","top",2],
-      [4,1.13,1,1,0,0,0,"L","top",1],
-      [5,1.25,1,1,0,0,0,"L","top",0],
-      [10.6,1.25,1,1,0,0,0,"R","top",0],
-      [11.6,1.13,1,1,0,0,0,"R","top",1],
-      [12.6,1,1,1,0,0,0,"R","top",2],
-      [13.6,1.13,1,1,0,0,0,"R","top",3],
-      [14.6,1.38,1,1,0,0,0,"R","top",4],
-      [15.6,1.5,1,1,0,0,0,"R","top",5],
-      [0,2.5,1,1,0,0,0,"L","home",5],
-      [1,2.38,1,1,0,0,0,"L","home",4],
-      [2,2.13,1,1,0,0,0,"L","home",3],
-      [3,2,1,1,0,0,0,"L","home",2],
-      [4,2.13,1,1,0,0,0,"L","home",1],
-      [5,2.25,1,1,0,0,0,"L","home",0],
-      [10.6,2.25,1,1,0,0,0,"R","home",0],
-      [11.6,2.13,1,1,0,0,0,"R","home",1],
-      [12.6,2,1,1,0,0,0,"R","home",2],
-      [13.6,2.13,1,1,0,0,0,"R","home",3],
-      [14.6,2.38,1,1,0,0,0,"R","home",4],
-      [15.6,2.5,1,1,0,0,0,"R","home",5],
-      [0,3.5,1,1,0,0,0,"L","bottom",5],
-      [1,3.38,1,1,0,0,0,"L","bottom",4],
-      [2,3.13,1,1,0,0,0,"L","bottom",3],
-      [3,3,1,1,0,0,0,"L","bottom",2],
-      [4,3.13,1,1,0,0,0,"L","bottom",1],
-      [5,3.25,1,1,0,0,0,"L","bottom",0],
-      [6,2.75,1,1,0,0,0,"L","extra",-1],
-      [9.6,2.75,1,1,0,0,0,"R","extra",-1],
-      [10.6,3.25,1,1,0,0,0,"R","bottom",0],
-      [11.6,3.13,1,1,0,0,0,"R","bottom",1],
-      [12.6,3,1,1,0,0,0,"R","bottom",2],
-      [13.6,3.13,1,1,0,0,0,"R","bottom",3],
-      [14.6,3.38,1,1,0,0,0,"R","bottom",4],
-      [15.6,3.5,1,1,0,0,0,"R","bottom",5],
-      [1.5,4.38,1,1,0,0,0,"L","-",-9],
-      [2.5,4.13,1,1,0,0,0,"L","-",-9],
-      [3.5,4.15,1,1,0,0,0,"L","-",-9],
-      [4.5,4.25,1,1,0,0,0,"L","-",-9],
-      [6,4.25,1,1.5,0,0,0,"L","-",-9],
-      [9.6,4.25,1,1.5,0,0,0,"R","-",-9],
-      [11.1,4.25,1,1,0,0,0,"R","-",-9],
-      [12.1,4.15,1,1,0,0,0,"R","-",-9],
-      [13.1,4.13,1,1,0,0,0,"R","-",-9],
-      [14.1,4.38,1,1,0,0,0,"R","-",-9]
     ],
     addons: [],
   },
@@ -712,70 +593,6 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
     addons: [],
   },
   {
-    id: "iris",
-    label: "Keebio Iris",
-    keyCount: 56,
-    keys: [
-      [0,0.38,1,1,0,0,0,"L","num",5],
-      [1,0.38,1,1,0,0,0,"L","num",4],
-      [2,0.13,1,1,0,0,0,"L","num",3],
-      [3,0,1,1,0,0,0,"L","num",2],
-      [4,0.13,1,1,0,0,0,"L","num",1],
-      [5,0.25,1,1,0,0,0,"L","num",0],
-      [10.9,0.25,1,1,0,0,0,"R","num",0],
-      [11.9,0.13,1,1,0,0,0,"R","num",1],
-      [12.9,0,1,1,0,0,0,"R","num",2],
-      [13.9,0.13,1,1,0,0,0,"R","num",3],
-      [14.9,0.38,1,1,0,0,0,"R","num",4],
-      [15.9,0.38,1,1,0,0,0,"R","num",5],
-      [0,1.38,1,1,0,0,0,"L","top",5],
-      [1,1.38,1,1,0,0,0,"L","top",4],
-      [2,1.13,1,1,0,0,0,"L","top",3],
-      [3,1,1,1,0,0,0,"L","top",2],
-      [4,1.13,1,1,0,0,0,"L","top",1],
-      [5,1.25,1,1,0,0,0,"L","top",0],
-      [10.9,1.25,1,1,0,0,0,"R","top",0],
-      [11.9,1.13,1,1,0,0,0,"R","top",1],
-      [12.9,1,1,1,0,0,0,"R","top",2],
-      [13.9,1.13,1,1,0,0,0,"R","top",3],
-      [14.9,1.38,1,1,0,0,0,"R","top",4],
-      [15.9,1.38,1,1,0,0,0,"R","top",5],
-      [0,2.38,1,1,0,0,0,"L","home",5],
-      [1,2.38,1,1,0,0,0,"L","home",4],
-      [2,2.13,1,1,0,0,0,"L","home",3],
-      [3,2,1,1,0,0,0,"L","home",2],
-      [4,2.13,1,1,0,0,0,"L","home",1],
-      [5,2.25,1,1,0,0,0,"L","home",0],
-      [10.9,2.25,1,1,0,0,0,"R","home",0],
-      [11.9,2.13,1,1,0,0,0,"R","home",1],
-      [12.9,2,1,1,0,0,0,"R","home",2],
-      [13.9,2.13,1,1,0,0,0,"R","home",3],
-      [14.9,2.38,1,1,0,0,0,"R","home",4],
-      [15.9,2.38,1,1,0,0,0,"R","home",5],
-      [0,3.38,1,1,0,0,0,"L","bottom",5],
-      [1,3.38,1,1,0,0,0,"L","bottom",4],
-      [2,3.13,1,1,0,0,0,"L","bottom",3],
-      [3,3,1,1,0,0,0,"L","bottom",2],
-      [4,3.13,1,1,0,0,0,"L","bottom",1],
-      [5,3.25,1,1,0,0,0,"L","bottom",0],
-      [6.15,3.75,1,1,0,0,0,"L","-",-9],
-      [9.75,3.75,1,1,0,0,0,"R","-",-9],
-      [10.9,3.25,1,1,0,0,0,"R","bottom",0],
-      [11.9,3.13,1,1,0,0,0,"R","bottom",1],
-      [12.9,3,1,1,0,0,0,"R","bottom",2],
-      [13.9,3.13,1,1,0,0,0,"R","bottom",3],
-      [14.9,3.38,1,1,0,0,0,"R","bottom",4],
-      [15.9,3.38,1,1,0,0,0,"R","bottom",5],
-      [3.5,4.25,1,1,0,0,0,"L","-",-9],
-      [4.5,4.38,1,1,0,0,0,"L","-",-9],
-      [5.6,4.75,1,1,0,0,0,"L","-",-9],
-      [10.3,4.75,1,1,0,0,0,"R","-",-9],
-      [11.4,4.38,1,1,0,0,0,"R","-",-9],
-      [12.4,4.25,1,1,0,0,0,"R","-",-9]
-    ],
-    addons: [],
-  },
-  {
     id: "kyria",
     label: "SplitKB Kyria",
     keyCount: 50,
@@ -834,90 +651,6 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
     addons: [],
   },
   {
-    id: "ergodox",
-    label: "ErgoDox EZ",
-    keyCount: 76,
-    keys: [
-      [0,0.38,1.5,1,0,0,0,"L","num",5],
-      [1.5,0.38,1,1,0,0,0,"L","num",4],
-      [2.5,0.13,1,1,0,0,0,"L","num",3],
-      [3.5,0,1,1,0,0,0,"L","num",2],
-      [4.5,0.13,1,1,0,0,0,"L","num",1],
-      [5.5,0.25,1,1,0,0,0,"L","num",0],
-      [6.5,0.25,1,1,0,0,0,"L","extra",-1],
-      [11.1,0.25,1,1,0,0,0,"R","extra",-1],
-      [12.1,0.25,1,1,0,0,0,"R","num",0],
-      [13.1,0.13,1,1,0,0,0,"R","num",1],
-      [14.1,0,1,1,0,0,0,"R","num",2],
-      [15.1,0.13,1,1,0,0,0,"R","num",3],
-      [16.1,0.38,1,1,0,0,0,"R","num",4],
-      [17.1,0.38,1.5,1,0,0,0,"R","num",5],
-      [0,1.38,1.5,1,0,0,0,"L","top",5],
-      [1.5,1.38,1,1,0,0,0,"L","top",4],
-      [2.5,1.13,1,1,0,0,0,"L","top",3],
-      [3.5,1,1,1,0,0,0,"L","top",2],
-      [4.5,1.13,1,1,0,0,0,"L","top",1],
-      [5.5,1.25,1,1,0,0,0,"L","top",0],
-      [6.5,1.25,1,1.5,0,0,0,"L","extra",-1],
-      [11.1,1.25,1,1.5,0,0,0,"R","extra",-1],
-      [12.1,1.25,1,1,0,0,0,"R","top",0],
-      [13.1,1.13,1,1,0,0,0,"R","top",1],
-      [14.1,1,1,1,0,0,0,"R","top",2],
-      [15.1,1.13,1,1,0,0,0,"R","top",3],
-      [16.1,1.38,1,1,0,0,0,"R","top",4],
-      [17.1,1.38,1.5,1,0,0,0,"R","top",5],
-      [0,2.38,1.5,1,0,0,0,"L","home",5],
-      [1.5,2.38,1,1,0,0,0,"L","home",4],
-      [2.5,2.13,1,1,0,0,0,"L","home",3],
-      [3.5,2,1,1,0,0,0,"L","home",2],
-      [4.5,2.13,1,1,0,0,0,"L","home",1],
-      [5.5,2.25,1,1,0,0,0,"L","home",0],
-      [12.1,2.25,1,1,0,0,0,"R","home",0],
-      [13.1,2.13,1,1,0,0,0,"R","home",1],
-      [14.1,2,1,1,0,0,0,"R","home",2],
-      [15.1,2.13,1,1,0,0,0,"R","home",3],
-      [16.1,2.38,1,1,0,0,0,"R","home",4],
-      [17.1,2.38,1.5,1,0,0,0,"R","home",5],
-      [0,3.38,1.5,1,0,0,0,"L","bottom",5],
-      [1.5,3.38,1,1,0,0,0,"L","bottom",4],
-      [2.5,3.13,1,1,0,0,0,"L","bottom",3],
-      [3.5,3,1,1,0,0,0,"L","bottom",2],
-      [4.5,3.13,1,1,0,0,0,"L","bottom",1],
-      [5.5,3.25,1,1,0,0,0,"L","bottom",0],
-      [6.5,2.75,1,1.5,0,0,0,"L","extra",-1],
-      [11.1,2.75,1,1.5,0,0,0,"R","extra",-1],
-      [12.1,3.25,1,1,0,0,0,"R","bottom",0],
-      [13.1,3.13,1,1,0,0,0,"R","bottom",1],
-      [14.1,3,1,1,0,0,0,"R","bottom",2],
-      [15.1,3.13,1,1,0,0,0,"R","bottom",3],
-      [16.1,3.38,1,1,0,0,0,"R","bottom",4],
-      [17.1,3.38,1.5,1,0,0,0,"R","bottom",5],
-      [0.5,4.38,1,1,0,0,0,"L","extra",5],
-      [1.5,4.38,1,1,0,0,0,"L","extra",4],
-      [2.5,4.13,1,1,0,0,0,"L","extra",3],
-      [3.5,4,1,1,0,0,0,"L","extra",2],
-      [4.5,4.13,1,1,0,0,0,"L","extra",1],
-      [13.1,4.13,1,1,0,0,0,"R","extra",1],
-      [14.1,4,1,1,0,0,0,"R","extra",2],
-      [15.1,4.13,1,1,0,0,0,"R","extra",3],
-      [16.1,4.38,1,1,0,0,0,"R","extra",4],
-      [17.1,4.38,1,1,0,0,0,"R","extra",5],
-      [6,5,1,1,0,0,0,"L","-",-9],
-      [7,5,1,1,0,0,0,"L","-",-9],
-      [10.6,5,1,1,0,0,0,"R","-",-9],
-      [11.6,5,1,1,0,0,0,"R","-",-9],
-      [7,6,1,1,0,0,0,"L","-",-9],
-      [10.6,6,1,1,0,0,0,"R","-",-9],
-      [5,6,1,2,0,0,0,"L","-",-9],
-      [6,6,1,2,0,0,0,"L","-",-9],
-      [7,7,1,1,0,0,0,"L","-",-9],
-      [10.6,7,1,1,0,0,0,"R","-",-9],
-      [11.6,6,1,2,0,0,0,"R","-",-9],
-      [12.6,6,1,2,0,0,0,"R","-",-9]
-    ],
-    addons: [],
-  },
-  {
     id: "sweep",
     label: "Ferris Sweep",
     keyCount: 34,
@@ -958,68 +691,6 @@ export const RAW_BOARDS: readonly RawBoardDef[] = [
       [9.1,3.75,1,1,0,0,0,"R","-",-9]
     ],
     addons: [],
-  },
-  {
-    id: "silakka54",
-    label: "Silakka54",
-    keyCount: 54,
-    keys: [
-      [0,0,1,1,0,0,0,"L","num",5],
-      [1,0,1,1,0,0,0,"L","num",4],
-      [2,0,1,1,0,0,0,"L","num",3],
-      [3,0,1,1,0,0,0,"L","num",2],
-      [4,0,1,1,0,0,0,"L","num",1],
-      [5,0,1,1,0,0,0,"L","num",0],
-      [8.6,0,1,1,0,0,0,"R","num",0],
-      [9.6,0,1,1,0,0,0,"R","num",1],
-      [10.6,0,1,1,0,0,0,"R","num",2],
-      [11.6,0,1,1,0,0,0,"R","num",3],
-      [12.6,0,1,1,0,0,0,"R","num",4],
-      [13.6,0,1,1,0,0,0,"R","num",5],
-      [0,1,1,1,0,0,0,"L","top",5],
-      [1,1,1,1,0,0,0,"L","top",4],
-      [2,1,1,1,0,0,0,"L","top",3],
-      [3,1,1,1,0,0,0,"L","top",2],
-      [4,1,1,1,0,0,0,"L","top",1],
-      [5,1,1,1,0,0,0,"L","top",0],
-      [8.6,1,1,1,0,0,0,"R","top",0],
-      [9.6,1,1,1,0,0,0,"R","top",1],
-      [10.6,1,1,1,0,0,0,"R","top",2],
-      [11.6,1,1,1,0,0,0,"R","top",3],
-      [12.6,1,1,1,0,0,0,"R","top",4],
-      [13.6,1,1,1,0,0,0,"R","top",5],
-      [0,2,1,1,0,0,0,"L","home",5],
-      [1,2,1,1,0,0,0,"L","home",4],
-      [2,2,1,1,0,0,0,"L","home",3],
-      [3,2,1,1,0,0,0,"L","home",2],
-      [4,2,1,1,0,0,0,"L","home",1],
-      [5,2,1,1,0,0,0,"L","home",0],
-      [8.6,2,1,1,0,0,0,"R","home",0],
-      [9.6,2,1,1,0,0,0,"R","home",1],
-      [10.6,2,1,1,0,0,0,"R","home",2],
-      [11.6,2,1,1,0,0,0,"R","home",3],
-      [12.6,2,1,1,0,0,0,"R","home",4],
-      [13.6,2,1,1,0,0,0,"R","home",5],
-      [0,3,1,1,0,0,0,"L","bottom",5],
-      [1,3,1,1,0,0,0,"L","bottom",4],
-      [2,3,1,1,0,0,0,"L","bottom",3],
-      [3,3,1,1,0,0,0,"L","bottom",2],
-      [4,3,1,1,0,0,0,"L","bottom",1],
-      [5,3,1,1,0,0,0,"L","bottom",0],
-      [8.6,3,1,1,0,0,0,"R","bottom",0],
-      [9.6,3,1,1,0,0,0,"R","bottom",1],
-      [10.6,3,1,1,0,0,0,"R","bottom",2],
-      [11.6,3,1,1,0,0,0,"R","bottom",3],
-      [12.6,3,1,1,0,0,0,"R","bottom",4],
-      [13.6,3,1,1,0,0,0,"R","bottom",5],
-      [3,4,1,1,0,0,0,"L","-",-9],
-      [4,4,1,1,0,0,0,"L","-",-9],
-      [5,4,1,1,0,0,0,"L","-",-9],
-      [8.6,4,1,1,0,0,0,"R","-",-9],
-      [9.6,4,1,1,0,0,0,"R","-",-9],
-      [10.6,4,1,1,0,0,0,"R","-",-9]
-    ],
-    addons: [],
   }
 ];
 
@@ -1035,7 +706,10 @@ export function compileBoard(raw: RawBoardDef): CompiledBoard {
         slots[alphaRow][alphaCol] = idx;
       }
     }
-    const finger = getFingerIndex(hand, col);
+    const finger =
+      raw.fingerOverrides && idx in raw.fingerOverrides
+        ? raw.fingerOverrides[idx]
+        : getFingerIndex(hand, col);
     const zoneId = col === -9 ? "thumb" : `${hand}-${Math.min(5, Math.max(0, col === -1 ? 0 : col))}`;
     return {
       idx,
@@ -1096,24 +770,29 @@ export function compileBoard(raw: RawBoardDef): CompiledBoard {
   keys.forEach(expand);
   addons.forEach(expand);
 
+  const shortLabel =
+    raw.shortLabel ||
+    (raw.id in SHORT_LABELS ? SHORT_LABELS[raw.id as BuiltInBoardId] : raw.label);
+
   return {
     id: raw.id,
     label: raw.label,
-    shortLabel: SHORT_LABELS[raw.id],
+    shortLabel,
     keyCount: raw.keyCount,
     keys,
     addons,
     bounds: [x0, y0, x1, y1],
     slots,
+    defaultThumbLabels: raw.defaultThumbLabels,
   };
 }
 
 export const BOARD_LIST: CompiledBoard[] = RAW_BOARDS.map(compileBoard);
 
-export const COMPILED_BOARDS: Record<BoardId, CompiledBoard> = BOARD_LIST.reduce(
+export const COMPILED_BOARDS: Record<string, CompiledBoard> = BOARD_LIST.reduce(
   (acc, b) => {
     acc[b.id] = b;
     return acc;
   },
-  {} as Record<BoardId, CompiledBoard>,
+  {} as Record<string, CompiledBoard>,
 );

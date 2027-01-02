@@ -500,11 +500,11 @@ export function buildBoardKeyMap(
   };
 
   const leftThumbs = sortThumbCluster(
-    board.keys.filter((k) => k.row === '-' && k.hand === 'L'),
+    board.keys.filter((k) => k.row === '-' && k.col === -9 && k.hand === 'L'),
     'L',
   );
   const rightThumbs = sortThumbCluster(
-    board.keys.filter((k) => k.row === '-' && k.hand === 'R'),
+    board.keys.filter((k) => k.row === '-' && k.col === -9 && k.hand === 'R'),
     'R',
   );
 
@@ -519,7 +519,13 @@ export function buildBoardKeyMap(
       slotToKey.set(slotId, key);
 
       const tok = layout.thumbSlots[slotId];
-      if (!tok || tok === '_') return;
+      if (!tok || tok === '_') {
+        const atlasDefault = board.defaultThumbLabels?.[key.idx];
+        if (atlasDefault) {
+          keyLabels.set(key.idx, atlasDefault);
+        }
+        return;
+      }
 
       if (tok === 'SPC') {
         keyLabels.set(key.idx, 'SPC');
